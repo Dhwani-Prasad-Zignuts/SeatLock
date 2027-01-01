@@ -1,0 +1,1 @@
+# Handles Stripe-specific operations and signature verification.

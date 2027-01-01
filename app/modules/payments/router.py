@@ -1,0 +1,1 @@
+# Receives Stripe webhook HTTP requests
