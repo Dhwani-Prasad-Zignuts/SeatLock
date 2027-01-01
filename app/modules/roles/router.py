@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -9,12 +9,17 @@ from app.dependencies import (
 
 from app.models.user import User
 
+from app.modules.audit.service import Actor
 from app.modules.roles.schemas import (
+    CatalogPermissionResponse,
+    ModuleResponse,
+    PermissionResponse,
     RoleCreate,
     RoleUpdate,
     RoleResponse,
     RoleDetailResponse,
     RolePermissionUpdate,
+    RolePermissionUpdateResponse,
 )
 
 from app.modules.roles.service import RoleService
@@ -25,6 +30,42 @@ router = APIRouter(
     prefix="/organizations/{organization_id}/roles",
     tags=["Role Management"],
 )
+
+catalog_router = APIRouter(tags=["Permission Catalog"])
+
+
+# --------------------------------------------------
+# PERMISSION CATALOG
+# --------------------------------------------------
+
+@catalog_router.get(
+    "/modules",
+    response_model=list[ModuleResponse],
+)
+async def list_modules(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Active modules. Available to every logged-in user."""
+
+    return await RoleService.list_modules(db)
+
+
+@catalog_router.get(
+    "/permissions",
+    response_model=list[CatalogPermissionResponse],
+)
+async def list_permissions(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Active permissions of active modules. Available to every logged-in user.
+
+    Only permissions with `is_assignable` can be added to custom roles.
+    """
+
+    return await RoleService.list_permissions(db)
 
 
 # --------------------------------------------------
@@ -83,6 +124,7 @@ async def get_role(
 async def create_role(
     organization_id: DbId,
     payload: RoleCreate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(
         require_permission("roles.manage")
@@ -94,6 +136,7 @@ async def create_role(
         name=payload.name,
         code=payload.code,
         description=payload.description,
+        actor=Actor.from_request(current_user.id, request),
     )
 
 
@@ -109,6 +152,7 @@ async def update_role(
     organization_id: DbId,
     role_id: DbId,
     payload: RoleUpdate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(
         require_permission("roles.manage")
@@ -118,23 +162,43 @@ async def update_role(
         db=db,
         organization_id=organization_id,
         role_id=role_id,
-        name=payload.name,
-        description=payload.description,
-        is_active=payload.is_active,
+        changes=payload.model_dump(exclude_unset=True),
+        actor=Actor.from_request(current_user.id, request),
     )
 
 
 # --------------------------------------------------
-# REPLACE ROLE PERMISSIONS
+# ROLE PERMISSIONS
 # --------------------------------------------------
+
+@router.get(
+    "/{role_id}/permissions",
+    response_model=list[PermissionResponse],
+)
+async def get_role_permissions(
+    organization_id: DbId,
+    role_id: DbId,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(
+        require_permission("roles.view")
+    ),
+):
+    return await RoleService.get_role_permissions(
+        db=db,
+        organization_id=organization_id,
+        role_id=role_id,
+    )
+
 
 @router.put(
     "/{role_id}/permissions",
+    response_model=RolePermissionUpdateResponse,
 )
 async def update_role_permissions(
     organization_id: DbId,
     role_id: DbId,
     payload: RolePermissionUpdate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(
         require_permission("roles.manage")
@@ -145,7 +209,7 @@ async def update_role_permissions(
         organization_id=organization_id,
         role_id=role_id,
         permission_ids=payload.permission_ids,
-        current_user_id=current_user.id,
+        actor=Actor.from_request(current_user.id, request),
     )
 
 
@@ -160,6 +224,7 @@ async def update_role_permissions(
 async def deactivate_role(
     organization_id: DbId,
     role_id: DbId,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(
         require_permission("roles.manage")
@@ -169,4 +234,5 @@ async def deactivate_role(
         db=db,
         organization_id=organization_id,
         role_id=role_id,
+        actor=Actor.from_request(current_user.id, request),
     )

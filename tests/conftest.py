@@ -5,11 +5,13 @@ import pytest_asyncio
 from dotenv import load_dotenv
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import (
     create_async_engine,
     async_sessionmaker,
 )
 
+from app.config import settings
 from app.main import app
 from app.database import get_db
 
@@ -22,6 +24,15 @@ TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 if not TEST_DATABASE_URL:
     raise RuntimeError(
         "TEST_DATABASE_URL must point to a dedicated test database"
+    )
+
+# The tests delete all data, so refuse to touch the application database.
+if (
+    make_url(TEST_DATABASE_URL).database
+    == make_url(settings.DATABASE_URL).database
+):
+    raise RuntimeError(
+        "TEST_DATABASE_URL must not use the application database"
     )
 
 # Create a separate engine for testing.
@@ -69,8 +80,10 @@ async def db_session():
 @pytest_asyncio.fixture
 async def client(db_session):
 
+    # Like in production, every request gets its own session.
     async def override_get_db():
-        yield db_session
+        async with TestingSessionLocal() as session:
+            yield session
 
     # Preserve the previous application state.
     previous_redis = getattr(app.state, "redis", None)

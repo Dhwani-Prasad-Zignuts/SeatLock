@@ -1,4 +1,11 @@
-from sqlalchemy import Boolean, ForeignKey, String, Text, Index
+from sqlalchemy import (
+    Boolean,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import (
@@ -52,5 +59,11 @@ class Role(Base, PrimaryKeyMixin, TimestampMixin, AuditMixin, SoftDeleteMixin):
             "code",
             unique=True,
             postgresql_where=organization_id.is_not(None),
+        ),
+        # Target of the foreign key on organization_members.
+        UniqueConstraint(
+            "id",
+            "organization_id",
+            name="uq_roles_id_organization",
         ),
     )

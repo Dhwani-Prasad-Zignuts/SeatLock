@@ -16,6 +16,11 @@ from app.core.permissions import (
     has_permission,
     has_global_permission,
 )
+from app.core.rbac_catalog import (
+    CROSS_ORGANIZATION_PERMISSION_CODES,
+    ORGANIZATION_PERMISSION_CODES,
+    PERMISSION_POLICY,
+)
 from app.shared.validators import MAX_DB_ID
 
 # Login takes JSON, so Swagger's Authorize dialog asks for the access token.
@@ -82,13 +87,53 @@ async def get_current_user(
 
     return user
 
+def get_requested_organization_id(request: Request) -> str | None:
+    """
+    Read the organization ID from the URL path, else from the query.
+    """
+
+    path_id = (
+        request.path_params.get("organization_id")
+        or request.path_params.get("org_id")
+    )
+
+    if path_id is not None:
+        return path_id
+
+    query_ids = {
+        *request.query_params.getlist("organization_id"),
+        *request.query_params.getlist("org_id"),
+    }
+
+    # With several values, the endpoint might use a different one
+    # than the one checked here.
+    if len(query_ids) > 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Conflicting organization IDs.",
+        )
+
+    return next(iter(query_ids), None)
+
+
 def require_permission(permission_code: str):
     """
     Require a permission for an organization.
 
     The organization ID is read from the URL path
     or query parameters.
+
+    This only proves access to that organization. An endpoint that loads
+    a record by its own ID must also call authorize_resource().
     """
+
+    # Fail at startup instead of denying every request.
+    if permission_code not in (
+        ORGANIZATION_PERMISSION_CODES | CROSS_ORGANIZATION_PERMISSION_CODES
+    ):
+        raise ValueError(
+            f"Not an organization permission: {permission_code}"
+        )
 
     async def permission_dependency(
         request: Request,
@@ -96,12 +141,7 @@ def require_permission(permission_code: str):
         db: AsyncSession = Depends(get_db),
     ) -> User:
 
-        organization_id = (
-            request.path_params.get("organization_id")
-            or request.path_params.get("org_id")
-            or request.query_params.get("organization_id")
-            or request.query_params.get("org_id")
-        )
+        organization_id = get_requested_organization_id(request)
 
         if organization_id is None:
             raise HTTPException(
@@ -145,6 +185,9 @@ def require_global_permission(permission_code: str):
     """
     Require a permission through an active global role.
     """
+
+    if permission_code not in PERMISSION_POLICY:
+        raise ValueError(f"Unknown permission: {permission_code}")
 
     async def permission_dependency(
         current_user: User = Depends(get_current_user),

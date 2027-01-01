@@ -4,6 +4,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     UniqueConstraint,
     func,
@@ -61,6 +62,14 @@ class OrganizationMember(
             "organization_id",
             "user_id",
             name="uq_organization_member",
+        ),
+        # The role must belong to the same organization. This also rules
+        # out global roles, which have no organization.
+        ForeignKeyConstraint(
+            ["role_id", "organization_id"],
+            ["roles.id", "roles.organization_id"],
+            name="fk_organization_members_role_same_organization",
+            ondelete="RESTRICT",
         ),
         Index(
             "ix_organization_members_org_active",
